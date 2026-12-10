@@ -1,12 +1,11 @@
 Name:           indigo
 Version:        3.0.11
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        INDIGO astronomy framework, tools, and drivers
 License:        LicenseRef-INDIGO-2.0
 URL:            https://github.com/indigo-astronomy/indigo
 
 %global         tag 3.0-11
-%global         indigo_plugindir %{_libdir}/indigo/drivers
 %global 		indigo_sharedir  %{_datadir}/indigo
 Source0:        %{url}/archive/refs/tags/%{tag}.tar.gz#/indigo-%{tag}.tar.gz
 
@@ -28,6 +27,7 @@ BuildRequires:  libudev-devel
 BuildRequires:  systemd-devel
 BuildRequires:  patchelf
 BuildRequires:  LibRaw-devel
+BuildRequires:  systemd-rpm-macros
 # Optional, keeps linkers targeting system libs where possible
 BuildRequires:  libjpeg-turbo-devel
 BuildRequires:  libtiff-devel
@@ -53,6 +53,8 @@ Shared libraries used by INDIGO tools and drivers.
 %package drivers
 Summary:        INDIGO loadable and executable drivers plus driver lists
 Requires:       %{name}-libs = %{version}-%{release}
+# udev rules upload camera firmware with /sbin/fxload
+Requires:       fxload
 %description drivers
 All loadable (*.so) and executable drivers and the driver list files.
 
@@ -84,28 +86,44 @@ done
 
 # ---- shared libs
 install -d %{buildroot}%{_libdir}
-cp -a build/lib/*.so* %{buildroot}%{_libdir}/ 2>/dev/null || :
+cp -a build/lib/lib*.so* %{buildroot}%{_libdir}/
 
-# ---- drivers in a subdir
-install -d %{buildroot}%{indigo_plugindir}
-cp -a build/drivers/*.so %{buildroot}%{indigo_plugindir}/ 2>/dev/null || :
-# executable shims without .so
-find build/drivers -maxdepth 1 -type f -perm /111 ! -name "*.so" ! -name "*.a" \
-  -exec install -m0755 {} %{buildroot}%{indigo_plugindir}/ \;
+# ---- drivers: indigo_server dlopen()s them by bare name and execs the
+# executable ones from PATH, so they must live in the default search dirs
+# (ld.so.cache only indexes lib*.so.N, ld.so.conf.d cannot help here)
+: > drivers.files
+for f in build/drivers/indigo_*.so; do
+  install -m0755 "$f" %{buildroot}%{_libdir}/
+  echo "%{_libdir}/$(basename "$f")" >> drivers.files
+done
+find build/drivers -maxdepth 1 -type f -name 'indigo_*' -perm /111 ! -name '*.so' ! -name '*.a' |
+while read -r f; do
+  install -m0755 "$f" %{buildroot}%{_bindir}/
+  echo "%{_bindir}/$(basename "$f")" >> drivers.files
+done
 
-# ---- driver lists (use basenames so name-only loads work)
+# ---- driver lists
 install -d %{buildroot}%{_datadir}/indigo
-( cd %{buildroot}%{indigo_plugindir} && ls -1 indigo_*.so 2>/dev/null \
-    | sed 's/\.so$//' | sort -u ) > %{buildroot}%{_datadir}/indigo/indigo_linux_drivers
+( cd build/drivers && ls -1 indigo_*.so | sed 's/\.so$//' | sort -u ) \
+  > %{buildroot}%{_datadir}/indigo/indigo_linux_drivers
 cp -a %{buildroot}%{_datadir}/indigo/indigo_linux_drivers \
       %{buildroot}%{_datadir}/indigo/indigo_drivers
 
-# ---- make the loader see the subdir (for dlopen by basename)
-install -d %{buildroot}%{_sysconfdir}/ld.so.conf.d
-cat > %{buildroot}%{_sysconfdir}/ld.so.conf.d/indigo.conf <<'EOF'
-%{_libdir}/indigo
-%{_libdir}/indigo/drivers
-EOF
+# ---- udev rules (USB permissions, firmware upload), named like upstream
+install -d %{buildroot}%{_udevrulesdir}
+for d in indigo_drivers/*/ indigo_linux_drivers/*/; do
+  drv=indigo_$(basename "$d")
+  find "$d" -name '*.rules' | sort | while read -r r; do
+    install -m0644 "$r" %{buildroot}%{_udevrulesdir}/99-$drv.rules
+  done
+done
+
+# ---- device firmware loaded by fxload from the udev rules
+install -d %{buildroot}%{_prefix}/lib/firmware/qhy
+find indigo_drivers/ccd_qhy/bin_externals/qhyccd/firmware -maxdepth 1 -type f \
+  -exec install -m0644 {} %{buildroot}%{_prefix}/lib/firmware/qhy/ \;
+find indigo_drivers indigo_linux_drivers \( -path '*/bin_externals/*/firmware/*' -o -name '*.hex' \) \
+  -type f ! -path '*/ccd_qhy/*' -exec install -m0644 {} %{buildroot}%{_prefix}/lib/firmware/ \;
 
 # ---- devel
 install -d %{buildroot}%{_includedir}/indigo
@@ -126,8 +144,13 @@ done < <(find %{buildroot} -type f \( -perm /111 -o -name "*.so*" \) -print0)
 
 find %{buildroot}%{_libdir} -name "*.la" -delete 2>/dev/null || :
 
-%post drivers -p /sbin/ldconfig
-%postun drivers -p /sbin/ldconfig
+%post drivers
+/sbin/ldconfig
+%{?udev_rules_update}
+
+%postun drivers
+/sbin/ldconfig
+%{?udev_rules_update}
 %post libs -p /sbin/ldconfig
 %postun libs -p /sbin/ldconfig
 
@@ -137,18 +160,28 @@ find %{buildroot}%{_libdir} -name "*.la" -delete 2>/dev/null || :
 %files
 %license LICENSE.md
 %doc README.md CHANGELOG.md
-%{_bindir}/indigo_*
+%{_bindir}/indigo_server
+%{_bindir}/indigo_prop_tool
+%{_bindir}/indigo_driver_metadata
+%{_bindir}/indigo_list_usbserial
+%{_bindir}/indigo_raw_crop
+%{_bindir}/indigo_raw_to_fits
+%{_bindir}/indigo_scan_drivers
+%{_bindir}/indigo_drivers
+%{_bindir}/indigo_solver
+%{_bindir}/indigo_solver_indexer
 
 %files libs
-%{_libdir}/*.so*
+%{_libdir}/lib*.so*
 
-%files drivers
-%dir %{_libdir}/indigo
-%dir %{indigo_plugindir}
-%{indigo_plugindir}/*
+%files drivers -f drivers.files
+%dir %{_datadir}/indigo
 %config(noreplace) %{_datadir}/indigo/indigo_drivers
 %config(noreplace) %{_datadir}/indigo/indigo_linux_drivers
-%config(noreplace) %{_sysconfdir}/ld.so.conf.d/indigo.conf
+%{_udevrulesdir}/99-indigo_*.rules
+%{_prefix}/lib/firmware/qhy/
+%{_prefix}/lib/firmware/*.hex
+%{_prefix}/lib/firmware/stfga.bin
 
 %files devel
 %{_includedir}/indigo/
@@ -157,6 +190,12 @@ find %{buildroot}%{_libdir} -name "*.la" -delete 2>/dev/null || :
 %{_libdir}/pkgconfig/indigo.pc
 
 %changelog
+* Thu Dec 10 2026 Valentin Nyzam <valentin.nyzam@gmail.com> - 3.0.11-2
+- Install drivers in %{_libdir} and executable drivers in %{_bindir}: indigo_server
+  dlopen()s drivers by bare name, which ld.so.conf.d could not satisfy.
+- Drop /etc/ld.so.conf.d/indigo.conf.
+- Ship the udev rules and the QHY/SBIG/DSI firmware; require fxload.
+
 * Thu Dec 10 2026 Valentin Nyzam <valentin.nyzam@gmail.com> - 3.0.11-1
 - Update to upstream 3.0-11 (indigo_agent_astap and indigo_agent_snoop removed upstream).
 - Package the new standalone indigo_solver and indigo_solver_indexer tools.
