@@ -1,8 +1,14 @@
 Name:           indigo
 Version:        3.0.11
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        INDIGO astronomy framework, tools, and drivers
-License:        LicenseRef-INDIGO-2.0
+# INDIGO itself: BSD-2-Clause ("INDIGO Astronomy open-source license 3.0", LICENSE.md)
+# Bundled and statically built into libindigo: libjpeg (IJG), libtiff (libtiff),
+#   LibRaw (LGPL-2.1-only OR CDDL-1.0), hidapi (BSD-3-Clause)
+# Bundled shared libdc1394 (LGPL-2.1-or-later), Apogee SDK (MPL-2.0)
+# Binary-only vendor camera/focuser/wheel SDKs (ZWO, QHY, Touptek family, SBIG,
+#   QSI, Atik, PlayerOne, SVBony, Moravian, ...): proprietary, redistributable
+License:        BSD-2-Clause AND BSD-3-Clause AND IJG AND libtiff AND (LGPL-2.1-only OR CDDL-1.0) AND LGPL-2.1-or-later AND MPL-2.0 AND LicenseRef-Proprietary-Vendor-SDKs
 URL:            https://github.com/indigo-astronomy/indigo
 
 %global         tag 3.0-11
@@ -66,6 +72,15 @@ Headers under /usr/include/indigo and indigo.pc for building against INDIGO.
 
 %prep
 %autosetup -n %{name}-%{tag}
+# collect the bundled components' license texts under distinct names
+mkdir -p licenses
+cp -p indigo_libs/externals/libraw/COPYRIGHT       licenses/LibRaw-COPYRIGHT
+cp -p indigo_libs/externals/libtiff/COPYRIGHT      licenses/libtiff-COPYRIGHT
+cp -p indigo_libs/externals/hidapi/LICENSE-bsd.txt licenses/hidapi-LICENSE-bsd.txt
+cp -p indigo_drivers/ccd_qsi/bin_externals/qsiapi-*/COPYING licenses/qsiapi-COPYING
+for f in $(find indigo_drivers -path '*/bin_externals/*' -maxdepth 4 -iname 'licen[cs]e*'); do
+  cp -p "$f" "licenses/$(echo "$f" | sed -E 's|.*/bin_externals/([^/]+)/.*|\1|')-$(basename "$f")"
+done
 
 %build
 # build LibRaw first to avoid header race
@@ -87,6 +102,13 @@ done
 # ---- shared libs
 install -d %{buildroot}%{_libdir}
 cp -a build/lib/lib*.so* %{buildroot}%{_libdir}/
+# the bundled libdc1394 (soname .22) must not own the bare libdc1394.so,
+# which belongs to Fedora's libdc1394-devel (.26); nothing links the bare name
+if [ -f %{buildroot}%{_libdir}/libdc1394.so ] && [ ! -L %{buildroot}%{_libdir}/libdc1394.so ]; then
+  rm -f %{buildroot}%{_libdir}/libdc1394.so.22
+  mv %{buildroot}%{_libdir}/libdc1394.so %{buildroot}%{_libdir}/libdc1394.so.22
+fi
+rm -f %{buildroot}%{_libdir}/libdc1394.so
 
 # ---- drivers: indigo_server dlopen()s them by bare name and execs the
 # executable ones from PATH, so they must live in the default search dirs
@@ -158,7 +180,7 @@ find %{buildroot}%{_libdir} -name "*.la" -delete 2>/dev/null || :
 # no upstream tests
 
 %files
-%license LICENSE.md
+%license LICENSE.md licenses/*
 %doc README.md CHANGELOG.md
 %{_bindir}/indigo_server
 %{_bindir}/indigo_prop_tool
@@ -190,6 +212,13 @@ find %{buildroot}%{_libdir} -name "*.la" -delete 2>/dev/null || :
 %{_libdir}/pkgconfig/indigo.pc
 
 %changelog
+* Thu Dec 10 2026 Valentin Nyzam <valentin.nyzam@gmail.com> - 3.0.11-3
+- Correct License: INDIGO is BSD-2-Clause; declare the bundled libjpeg,
+  libtiff, LibRaw, hidapi, libdc1394, Apogee SDK and the proprietary vendor
+  SDKs, and ship their license texts.
+- Ship the bundled libdc1394 as libdc1394.so.22 only: the bare libdc1394.so
+  conflicted with Fedora's libdc1394-devel.
+
 * Thu Dec 10 2026 Valentin Nyzam <valentin.nyzam@gmail.com> - 3.0.11-2
 - Install drivers in %{_libdir} and executable drivers in %{_bindir}: indigo_server
   dlopen()s drivers by bare name, which ld.so.conf.d could not satisfy.
