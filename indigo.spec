@@ -1,6 +1,6 @@
 Name:           indigo
 Version:        3.0.11
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        INDIGO astronomy framework, tools, and drivers
 # INDIGO itself: BSD-2-Clause ("INDIGO Astronomy open-source license 3.0", LICENSE.md)
 # Bundled and statically built into libindigo: libjpeg (IJG), libtiff (libtiff),
@@ -34,6 +34,11 @@ BuildRequires:  systemd-devel
 BuildRequires:  patchelf
 BuildRequires:  LibRaw-devel
 BuildRequires:  systemd-rpm-macros
+# indigo_ccd_libcamera is a stub reporting no cameras without libcamera;
+# the driver targets libcamera 0.7 (F43 only has 0.5)
+%if 0%{?fedora} >= 44
+BuildRequires:  libcamera-devel
+%endif
 # Optional, keeps linkers targeting system libs where possible
 BuildRequires:  libjpeg-turbo-devel
 BuildRequires:  libtiff-devel
@@ -212,6 +217,10 @@ find %{buildroot}%{_libdir} -name "*.la" -delete 2>/dev/null || :
 %{_libdir}/pkgconfig/indigo.pc
 
 %changelog
+* Thu Dec 10 2026 Valentin Nyzam <valentin.nyzam@gmail.com> - 3.0.11-4
+- Build indigo_ccd_libcamera against libcamera on Fedora 44+.
+- Also built for aarch64 (Raspberry Pi) on Copr.
+
 * Thu Dec 10 2026 Valentin Nyzam <valentin.nyzam@gmail.com> - 3.0.11-3
 - Correct License: INDIGO is BSD-2-Clause; declare the bundled libjpeg,
   libtiff, LibRaw, hidapi, libdc1394, Apogee SDK and the proprietary vendor
